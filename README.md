@@ -44,7 +44,7 @@ The plugin does nothing for a stylesheet unless the stylesheet asks for it, with
 With it, the plugin:
 
 - Makes context menus and dropdown lists see-through windows without the Windows drop shadow, so rounded corners in the stylesheet show. A dropdown's list lines up with its dropdown.
-- Draws the mod, plugin and archive lists with Fusion, whose checkboxes a stylesheet can fully style. The native Windows 11 style paints its own under them.
+- Draws the mod, plugin and archive lists with Fusion, whose checkboxes a stylesheet can fully style. The native Windows 11 style paints its own under them. They draw no focus frame around the current item, since Fusion's ignores the stylesheet's `outline`.
 - Fills a highlighted row of the mod or plugin list across the whole row, the indentation and the square around a rounded checkbox included.
 - Keeps the status bar's API label inside the stylesheet's rounded corners and margins.
 - Scrolls every list smoothly and fits the mod and plugin lists' columns to their width.

@@ -18,7 +18,8 @@ With the marker, whatever the others say:
   stylesheet's rounded corners show instead of the square window behind them, and a dropdown's list lines
   up with the dropdown, at least as wide.
 - The checkable lists (mods, plugins, archives) draw on Fusion instead of the native Windows 11 style,
-  which paints its own checkbox under the stylesheet's one.
+  which paints its own checkbox under the stylesheet's one. They draw no focus frame around the current
+  item: Fusion's ignores the stylesheet's outline.
 - A highlighted row of the mod or plugin list, such as a conflict highlight, takes its color across the
   whole row: the indentation left of the name and the square around the checkbox, which a stylesheet's
   rounded checkbox leaves showing the list's background.
@@ -521,12 +522,24 @@ def fillRowBackground(view: QAbstractItemView, delegate, styler, painter: QPaint
         drawBranch(view, painter, option, index, QRect(left, rect.top(), option.rect.left() - left, rect.height()))
 
 
+def withoutFocus(option):
+    """The cell's option as if it did not have the focus.
+
+    Fusion, which the checkable lists draw on, frames the current cell with a gradient of its own, which a
+    stylesheet's outline does not reach. It stayed on a mod's name after the mod was deselected.
+    """
+    unfocused = QStyleOptionViewItem(option)
+    unfocused.state &= ~QStyle.StateFlag.State_HasFocus
+    return unfocused
+
+
 class RowFillDelegate(ForwardingDelegate):
-    """Lets a highlighted row's color reach across the whole row, see fillRowBackground."""
+    """Lets a highlighted row's color reach across the whole row, see fillRowBackground. Draws no focus
+    frame, see withoutFocus."""
 
     def paint(self, painter, option, index):
         fillRowBackground(self.parent(), self._original, self, painter, option, index)
-        self._original.paint(painter, option, index)
+        self._original.paint(painter, withoutFocus(option), index)
 
 
 def visibleColumns(header: QHeaderView) -> list:
@@ -596,13 +609,13 @@ class SeparatorDelegate(ForwardingDelegate):
     def paint(self, painter, option, index):
         if not self.isSeparator(index):
             fillRowBackground(self.parent(), self._original, self, painter, option, index)
-            self._original.paint(painter, option, index)
+            self._original.paint(painter, withoutFocus(option), index)
             return
         view = self.parent()
         header = view.header()
         columns = visibleColumns(header)
         if not columns:
-            self._original.paint(painter, option, index)
+            self._original.paint(painter, withoutFocus(option), index)
             return
         last = columns[-1]
         # The bar starts after the name column's branch arrow and ends with the last column.
@@ -916,6 +929,7 @@ class FrameClock(QObject):
         self._listeners = []
         self._isWanted = threading.Event()
         self._isPending = False
+        self._isStopped = False
         self.tick.connect(self._onTick)
         threading.Thread(target=self._run, name="Modern Themes frame clock", daemon=True).start()
 
@@ -923,6 +937,8 @@ class FrameClock(QObject):
         dwmFlush = ctypes.windll.dwmapi.DwmFlush
         while True:
             self._isWanted.wait()
+            if self._isStopped:
+                return
             if dwmFlush() != 0:
                 time.sleep(1 / 120)
             # A GUI thread that falls behind gets one tick, not a queue of them.
@@ -932,6 +948,8 @@ class FrameClock(QObject):
 
     def _onTick(self):
         self._isPending = False
+        if self._isStopped:
+            return
         for listener in list(self._listeners):
             listener()
 
@@ -943,8 +961,14 @@ class FrameClock(QObject):
     def remove(self, listener):
         if listener in self._listeners:
             self._listeners.remove(listener)
-        if not self._listeners:
+        if not self._listeners and not self._isStopped:
             self._isWanted.clear()
+
+    def stop(self):
+        """Ends the thread for good, and drops the listeners."""
+        self._isStopped = True
+        self._listeners = []
+        self._isWanted.set()
 
 
 def disconnect(signal, slot):
@@ -1787,7 +1811,39 @@ class ModernThemes(mobase.IPlugin):
         self._scrollTimer.setInterval(SCROLL_BAR_POLL)
         self._scrollTimer.timeout.connect(self._pollScrollBars)
         QApplication.instance().applicationStateChanged.connect(self._onApplicationStateChanged)
+        mainWindow.destroyed.connect(self._onMainWindowDestroyed)
         self.refresh()
+
+    def _onMainWindowDestroyed(self, *args):
+        """Lets go of the application once MO2's window is gone.
+
+        MO2 changes instances by closing its window and starting again in the same process, with a new copy
+        of every plugin. This copy's event filter and frame clock would otherwise stay, handling every event
+        a second time for widgets and an organizer that are gone. The widgets it made went with the window.
+        """
+        application = QApplication.instance()
+        if self._isEventFilterInstalled:
+            application.removeEventFilter(self._eventFilter)
+            self._isEventFilterInstalled = False
+        disconnect(application.applicationStateChanged, self._onApplicationStateChanged)
+        if self._frameClock is not None:
+            self._frameClock.stop()
+            self._frameClock = None
+        self.mainWindow = None
+        self.isActive = False
+        self.scrollBarsEnabled = False
+        self.smoothScrollingEnabled = False
+        self.smoothScrollers = {}
+        self._scrollOverlays = {}
+        self.overlayAreas = {}
+        self._scrollTimer = None
+        self._columnFitters = []
+        self.fittedViewports = []
+        self.iconViewports = []
+        self.listCorners = {}
+        self._stickySeparator = None
+        self.menuButton = None
+        self._themedActions = []
 
     def _onApplicationStateChanged(self, state):
         # The overlay scroll bars follow the mouse only while MO2 is the active application.
@@ -1820,6 +1876,9 @@ class ModernThemes(mobase.IPlugin):
         return bool(self._setting(HIDDEN_WIDGETS[key][0]))
 
     def refresh(self):
+        if self.mainWindow is None:
+            # A refresh queued as MO2's window closed.
+            return
         styleSheet, folder = readStyleSheet()
         wasActive = self.isActive
         self.markers = Markers(styleSheet, folder)
@@ -2184,6 +2243,8 @@ class ModernThemes(mobase.IPlugin):
             button.setText(FILTER_TOGGLE_TEXT[isOpen])
 
     def applyLabelFills(self):
+        if self.mainWindow is None:
+            return
         for name in FILLED_LABELS:
             label = self.mainWindow.findChild(QLabel, name)
             if label is None:
@@ -2287,6 +2348,8 @@ class ModernThemes(mobase.IPlugin):
                 overlay.follow(None)
 
     def applyHiddenWidgets(self):
+        if self.mainWindow is None:
+            return
         for key in HIDDEN_WIDGETS:
             # Dialogs are windows of their own, so every window is searched.
             name = key.rpartition("/")[2]

@@ -84,8 +84,11 @@ QDockWidget::float-button:pressed
 	background: var(--bg-3);
 }
 
+/* No focus frame around the current item. The mod, plugin and archive lists draw on Fusion with the
+   Modern Themes plugin, whose frame this does not reach; the plugin leaves it out there. */
 QAbstractItemView
 {
+	outline: 0px;
 	background: var(--bg-2);
 	alternate-background-color: var(--bg-2);
 	show-decoration-selected: 1;
@@ -386,13 +389,12 @@ QComboBox::drop-down
 	border: none;
 }
 
-/* A dropdown's list has the context menus' border, and no focus frame around the current item. */
+/* A dropdown's list has the context menus' border. */
 QComboBox QAbstractItemView
 {
 	border: 1px solid var(--bg-6);
 	border-radius: 8px;
 	padding: 4px;
-	outline: 0px;
 }
 
 /* The window around a dropdown list, made see-through by the Modern Themes plugin. */

@@ -22,10 +22,10 @@ Keep this file up to date: when the user gives a lasting instruction about this 
 
 ## Workflow
 
-After any edit, rebuild and deploy to the MO2 install at `C:\Relentless\MO2`:
+After any edit, rebuild and deploy to the MO2 install at `C:\MO2`:
 
 ```
-python build.py --deploy C:\Relentless\MO2
+python build.py --deploy C:\MO2
 ```
 
 MO2 reloads the stylesheet on its own when the file changes. A changed plugin only loads at startup, and MO2 reads the icons only when it applies a stylesheet, so `--deploy` closes MO2 normally and starts it again whenever the plugin or an icon differs from the deployed copy.
