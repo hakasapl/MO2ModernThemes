@@ -28,7 +28,8 @@ With the marker, whatever the others say:
 - Every list scrolls smoothly, a wheel step gliding there instead of jumping a few rows, at a speed the
   settings set, and scrolls quickly as a mod or a selection is dragged to its top or bottom; the mod and plugin lists' columns always fit the list's width, dragging the edge between
   two columns trades width between just those two; the mod list's top separator stays pinned while its
-  mods fill the list; the executables row sits level with the mod list's; the Nexus settings lose an empty
+  mods fill the list; the mod and plugin lists stay where they were scrolled to when MO2 resets them, as
+  it does for a rename; the executables row sits level with the mod list's; the Nexus settings lose an empty
   gap and the Diagnostics settings their wider spacing. Settings turn the smooth scrolling, the pinned separator and the Nexus gap off.
 
 From the other markers:
@@ -211,6 +212,8 @@ SMOOTH_SCROLL_MAX_INTERVAL = 4
 ICON_CHECK_INTERVAL = 500
 # Lists whose columns always fit their width.
 FITTED_LISTS = ("modList", "espList")
+# Lists that keep where they were scrolled to when MO2 resets their model, such as for a rename.
+SCROLL_KEPT_LISTS = ("modList", "espList")
 
 
 def hiddenWidgetKey(widget: QWidget):
@@ -1258,6 +1261,43 @@ class SmoothScroller:
         self.view.viewport().setAutoFillBackground(self.autoFill)
 
 
+class ScrollKeeper:
+    """Keeps a list where it was scrolled to when its model resets.
+
+    MO2 resets the whole mod list for a rename, and the plugin list on a refresh. The tree view then forgets
+    which separators were open, MO2 opens them again, and the list ends up scrolled to the top. MO2 opens
+    them in its own handler of the reset, connected before this one, so this lays the list out with them
+    open and scrolls back to where it was.
+    """
+
+    def __init__(self, view: QAbstractItemView):
+        self.view = view
+        self.model = view.model()
+        self.value = None
+        self._connections = [
+            (self.model.modelAboutToBeReset, self._remember),
+            (self.model.modelReset, self._restore),
+        ]
+        for signal, slot in self._connections:
+            signal.connect(slot)
+
+    def _remember(self):
+        self.value = self.view.verticalScrollBar().value()
+
+    def _restore(self):
+        value, self.value = self.value, None
+        if not value:
+            return
+        bar = self.view.verticalScrollBar()
+        # The view lays itself out only later; scrolled before that, the value is cut to the old range.
+        self.view.doItemsLayout()
+        bar.setValue(value)
+
+    def remove(self):
+        for signal, slot in self._connections:
+            disconnect(signal, slot)
+
+
 class StickySeparator(QWidget):
     """Keeps the separator whose mods fill the top of the mod list pinned over the list's top edge.
 
@@ -1759,6 +1799,7 @@ class ModernThemes(mobase.IPlugin):
         self._iconCheck = QElapsedTimer()
         self._columnFitters = []
         self.fittedViewports = []
+        self._scrollKeepers = []
         self.hasPainted = False
         self._uniformRowHeights = True
         self._stickySeparator = None
@@ -1795,7 +1836,7 @@ class ModernThemes(mobase.IPlugin):
         )
 
     def version(self) -> mobase.VersionInfo:
-        return mobase.VersionInfo(1, 29, 1)
+        return mobase.VersionInfo(1, 29, 2)
 
     def settings(self) -> list:
         toggles = [*HIDDEN_WIDGETS.values(), SCROLL_BAR_SETTING, SMOOTH_SCROLL_SETTING, STICKY_SEPARATOR_SETTING]
@@ -1839,6 +1880,7 @@ class ModernThemes(mobase.IPlugin):
         self._scrollTimer = None
         self._columnFitters = []
         self.fittedViewports = []
+        self._scrollKeepers = []
         self.iconViewports = []
         self.listCorners = {}
         self._stickySeparator = None
@@ -1900,6 +1942,7 @@ class ModernThemes(mobase.IPlugin):
             self.applyScrollBars,
             self.applySmoothScrolling,
             self._applyColumnFits,
+            self._applyScrollKeepers,
             self.applyLabelFills,
             self.applyFilterToggle,
             self._applyFilterBorders,
@@ -2306,6 +2349,17 @@ class ModernThemes(mobase.IPlugin):
                 fitter.remove()
             self._columnFitters = []
         self.fittedViewports = [fitter.view.viewport() for fitter in self._columnFitters]
+
+    def _applyScrollKeepers(self):
+        if self.isActive and not self._scrollKeepers:
+            for name in SCROLL_KEPT_LISTS:
+                view = self.mainWindow.findChild(QAbstractItemView, name)
+                if view is not None and view.model() is not None:
+                    self._scrollKeepers.append(ScrollKeeper(view))
+        elif not self.isActive:
+            for keeper in self._scrollKeepers:
+                keeper.remove()
+            self._scrollKeepers = []
 
     def fitColumns(self):
         for fitter in self._columnFitters:

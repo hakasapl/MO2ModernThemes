@@ -48,6 +48,7 @@ With it, the plugin:
 - Fills a highlighted row of the mod or plugin list across the whole row, the indentation and the square around a rounded checkbox included.
 - Keeps the status bar's API label inside the stylesheet's rounded corners and margins.
 - Scrolls every list smoothly and fits the mod and plugin lists' columns to their width.
+- Keeps the mod and plugin lists where they were scrolled to when MO2 rebuilds them, as it does when a mod is renamed, instead of jumping to the top.
 - Pins the top separator of the mod list, lines the executables row up with the mod list's, and closes the Nexus settings' empty gap. The settings above turn these off.
 
 Each of these comments turns on more. A value runs to the end of its comment; quote one that has spaces.
